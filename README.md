@@ -33,6 +33,10 @@ VITE_WHATSAPP_NUMBER=919652858649
 
 The checkout will remain safely disabled until this value is configured.
 
+The QR landing page and restaurant contact details can also be configured with `VITE_RESTAURANT_ADDRESS`, `VITE_RESTAURANT_MAP_URL`, `VITE_RESTAURANT_PHONE`, `VITE_RESTAURANT_EMAIL`, and `VITE_RESTAURANT_OPENING_HOURS`. Social URLs use `VITE_INSTAGRAM_URL`, `VITE_FACEBOOK_URL`, and `VITE_YOUTUBE_URL`. Blank optional values are shown as placeholders or omitted; add only confirmed business information. For GitHub Pages, set these as repository **Variables** under Settings > Secrets and variables > Actions; the deployment workflow passes them into the build.
+
+The QR image always encodes `https://rajeshathelli2005.github.io/urbanspice.co/`, independent of these settings. Use the QR page's **A4 poster** and **A6 table stand** print buttons for print layouts.
+
 ## Deployment
 
 ### Vercel
@@ -57,6 +61,9 @@ The checkout will remain safely disabled until this value is configured.
 1. In repository Settings > Pages, set the build and deployment source to **GitHub Actions**.
 2. Push to `main`; `.github/workflows/deploy-pages.yml` builds the site with the repository path and publishes `dist`.
 3. The site is available at `https://rajeshathelli2005.github.io/urbanspice.co/`.
+4. The dedicated QR page is available at `https://rajeshathelli2005.github.io/urbanspice.co/qr-code`. Its downloadable high-resolution QR code always points to the main homepage, regardless of menu or design changes.
+
+The GitHub Pages build also publishes the app shell as `404.html`, allowing direct visits to the QR page to load through the client-side router.
 
 ## Domain and DNS
 

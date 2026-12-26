@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react'
 import { motion } from 'framer-motion'
+import { Link, Route, Routes } from 'react-router-dom'
 import {
   ArrowRight, ChevronRight, Clock3, Camera, MapPin, Menu as MenuIcon,
   Minus, Phone, Plus, Search, ShoppingBag, Trash2, UtensilsCrossed, X,
@@ -7,14 +8,18 @@ import {
 } from 'lucide-react'
 import { categories, menuItems, type MenuCategory } from './data/menuData'
 import { grandOpeningPromotion } from './data/promotions'
+import { businessInfo } from './data/businessInfo'
 import { useCart, type CartItem } from './hooks/useCart'
+import QRCodePage from './pages/QRCodePage'
 
-const address = 'A-45, Survey Number 192, 193, HAL Raghavendra Colony, Jeedimetla Village, Quthbullapur, Hyderabad, Telangana – 500067, India'
-const mapUrl = 'https://maps.app.goo.gl/E3YRXHv4wpx4JZVo6?g_st=aw'
-const instagramUrl = 'https://www.instagram.com/urbanspice.co/'
-const phoneNumber = '9652858649'
-const phoneUrl = 'tel:+919652858649'
-const whatsappPlaceholder = (import.meta.env.VITE_WHATSAPP_NUMBER as string) || '919652858649'
+const {
+  address,
+  instagramUrl,
+  mapUrl,
+  phoneHref: phoneUrl,
+  phoneNumber,
+  whatsappNumber: whatsappPlaceholder,
+} = businessInfo
 
 function Brand({ light = false }: { light?: boolean }) {
   return (
@@ -302,7 +307,7 @@ function Contact() {
           <div className="contact-details">
             <div><MapPin /><span><strong>UrbanSpice.co</strong>{address}</span></div>
             <div><Phone /><span><strong>Phone</strong><a className="contact-phone" href={phoneUrl}>{phoneNumber}</a></span></div>
-            <div><Clock3 /><span><strong>Opening Hours</strong><em>Opening hours placeholder</em></span></div>
+            <div><Clock3 /><span><strong>Opening Hours</strong><em>{businessInfo.openingHours || 'Hours not provided yet'}</em></span></div>
           </div>
           <div className="contact-actions">
             <a className="button primary" href={mapUrl} target="_blank" rel="noreferrer"><MapPin size={18} /> Open in Google Maps</a>
@@ -428,7 +433,7 @@ function Footer() {
     <footer>
       <div className="container footer-grid">
         <div><Brand light /><h3>About UrbanSpice.co</h3><p>A neighbourhood food destination in Jeedimetla, Hyderabad, offering delicious rolls, momos, sandwiches and more.</p><a className="footer-instagram" href={instagramUrl} target="_blank" rel="noopener noreferrer"><Camera size={18} /> Instagram</a></div>
-        <div><h3>Quick Links</h3><a href="#home">Home</a><a href="#about">About Us</a><a href="#menu">Menu</a><a href="#gallery">Gallery</a><a href="#contact">Contact Us</a></div>
+        <div><h3>Quick Links</h3><a href="#home">Home</a><a href="#about">About Us</a><a href="#menu">Menu</a><a href="#gallery">Gallery</a><a href="#contact">Contact Us</a><Link to="/qr-code">QR Code</Link></div>
         <div><h3>Food Categories</h3><a href="#menu">Veg Rollz</a><a href="#menu">Non Veg Rollz</a><a href="#menu">Veg Momo</a><a href="#menu">Non Veg Momo</a><a href="#menu">Veg Sandwich</a><a href="#menu">Non Veg Sandwich</a><a href="#menu">French Fries</a><a href="#menu">Potato Twisters</a></div>
         <div><h3>Contact Information</h3><p><strong>UrbanSpice.co</strong><br />{address}</p><a href={mapUrl} target="_blank" rel="noopener noreferrer">Open in Google Maps</a><a href={instagramUrl} target="_blank" rel="noopener noreferrer">@urbanspice.co</a><a href={phoneUrl}>Phone: {phoneNumber}</a><a href={`https://wa.me/${whatsappPlaceholder}`} target="_blank" rel="noopener noreferrer">WhatsApp: {phoneNumber}</a></div>
       </div>
@@ -448,7 +453,7 @@ function Footer() {
   )
 }
 
-export default function App() {
+function HomePage() {
   const cart = useCart()
   const [cartOpen, setCartOpen] = useState(false)
 
@@ -472,5 +477,14 @@ export default function App() {
       </a>
       <CartDrawer open={cartOpen} onClose={() => setCartOpen(false)} cart={cart} />
     </>
+  )
+}
+
+export default function App() {
+  return (
+    <Routes>
+      <Route path="/" element={<HomePage />} />
+      <Route path="/qr-code" element={<QRCodePage />} />
+    </Routes>
   )
 }

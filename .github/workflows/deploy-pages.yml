@@ -30,6 +30,16 @@ jobs:
         run: npm ci
       - name: Build for GitHub Pages
         run: npm run build:github-pages
+        env:
+          VITE_RESTAURANT_ADDRESS: ${{ vars.VITE_RESTAURANT_ADDRESS }}
+          VITE_RESTAURANT_MAP_URL: ${{ vars.VITE_RESTAURANT_MAP_URL }}
+          VITE_RESTAURANT_PHONE: ${{ vars.VITE_RESTAURANT_PHONE }}
+          VITE_WHATSAPP_NUMBER: ${{ vars.VITE_WHATSAPP_NUMBER }}
+          VITE_RESTAURANT_EMAIL: ${{ vars.VITE_RESTAURANT_EMAIL }}
+          VITE_RESTAURANT_OPENING_HOURS: ${{ vars.VITE_RESTAURANT_OPENING_HOURS }}
+          VITE_INSTAGRAM_URL: ${{ vars.VITE_INSTAGRAM_URL }}
+          VITE_FACEBOOK_URL: ${{ vars.VITE_FACEBOOK_URL }}
+          VITE_YOUTUBE_URL: ${{ vars.VITE_YOUTUBE_URL }}
       - name: Configure Pages
         uses: actions/configure-pages@v5
       - name: Upload Pages artifact
