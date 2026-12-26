@@ -52,6 +52,12 @@ The checkout will remain safely disabled until this value is configured.
 4. Add `VITE_WHATSAPP_NUMBER` in Site Configuration > Environment Variables.
 5. Configure the custom domain in Domain Management.
 
+### GitHub Pages
+
+1. In repository Settings > Pages, set the build and deployment source to **GitHub Actions**.
+2. Push to `main`; `.github/workflows/deploy-pages.yml` builds the site with the repository path and publishes `dist`.
+3. The site is available at `https://rajeshathelli2005.github.io/urbanspice.co/`.
+
 ## Domain and DNS
 
 The domain is not claimed or connected by this project. Verify ownership and registration with the domain registrar, then point DNS as instructed by Vercel or Netlify. Use the canonical production domain consistently in the SEO metadata, sitemap and robots file.
