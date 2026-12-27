@@ -63,6 +63,72 @@ The online checkout accepts pickup orders only and requires a name plus exactly 
 3. Select **Continue on WhatsApp instead** to verify the prefilled order message opens. You do not need to send the message; this path does not insert a row into `orders`.
 4. To test the online path, select **Place pickup order online** using your own details. This creates a real order row; confirm it appears in Supabase **Table Editor > public.orders**. No payment is collected.
 
+### Phase 3: staff dashboard
+
+After Phase 2 is installed, open Supabase **SQL Editor**, create a new query, paste the complete [`supabase/phase3_staff_orders.sql`](./supabase/phase3_staff_orders.sql) file, and run it. The migration creates a private staff allow-list, staff-only order functions and RLS policies, status-transition checks, menu availability permissions, and the Realtime publication for orders. It does not expose the `orders` table to visitors and does not use a service-role key.
+
+If your Supabase Data API restricts which functions are exposed, allow these functions for RPC: `is_approved_staff`, `staff_list_orders`, and `staff_update_order_status`. Keep the `orders` table unexposed. `menu_items` remains exposed for the customer menu and the staff sold-out switch.
+
+#### Create and approve a staff account
+
+For less account-spam risk, disable public sign-ups in Supabase **Authentication** settings; create staff users from the dashboard instead.
+
+1. In Supabase, open **Authentication > Users > Add user**. Create the staff member with their email and a password; mark the email confirmed if prompted.
+2. Copy that user's **UID** from the Users list.
+3. In **SQL Editor**, run this query after replacing the placeholder with the copied UID:
+
+```sql
+insert into public.staff_members (user_id)
+values ('PASTE-STAFF-USER-UID-HERE'::uuid)
+on conflict (user_id) do nothing;
+```
+
+4. Open `https://rajeshathelli2005.github.io/urbanspice.co/staff` and sign in with that account. Only users listed in `public.staff_members` are approved. To revoke access, delete that user's row from `public.staff_members`.
+
+The staff page shows the latest 100 orders, listens for new orders live, and offers **Accept → Preparing → Ready → Completed**, or **Reject** for a new order. Click **Enable sound** once in the staff page; browsers require a user gesture before playing alerts. The menu availability switch marks an item sold out or available.
+
+#### Verify visitor access and test
+
+Run this read-only query in Supabase SQL Editor. All three result columns should be `true`:
+
+```sql
+select
+  not has_table_privilege('anon', 'public.orders', 'SELECT') as visitor_select_revoked,
+  (
+    select relrowsecurity
+    from pg_catalog.pg_class
+    where oid = 'public.orders'::regclass
+  ) as orders_rls_enabled,
+  not exists (
+    select 1
+    from pg_catalog.pg_policies as p
+    where p.schemaname = 'public'
+      and p.tablename = 'orders'
+      and p.cmd in ('SELECT', 'ALL')
+      and exists (
+        select 1
+        from pg_catalog.unnest(p.roles) as granted_role(role_name)
+        where granted_role.role_name::text in ('anon', 'public')
+      )
+  ) as no_visitor_read_policy;
+```
+
+Then open `/staff` in a private/incognito window without signing in; it should show only the sign-in form, not orders. For an additional authorization check, sign in with an Auth user that is **not** in `staff_members`; the page must deny access. To test live sound and status changes, keep an approved staff session open, enable sound, and submit a real pickup order from the customer site. That creates an actual row in `public.orders`. To test sold out, switch an item off and refresh the customer menu; it should no longer be listed or accepted in a new order.
+
+### Phase 4: kitchen order tickets and notes
+
+After the Phase 2 order function and Phase 3 staff setup are installed, run the complete [`supabase/phase4_kot_notes.sql`](./supabase/phase4_kot_notes.sql) migration in Supabase **SQL Editor**. It adds a unique, sequential order number and an optional 500-character notes field, backfills existing orders without deleting order data, and updates the order RPC to save notes. The existing RPC signature remains available for older site versions. No menu items or prices are changed.
+
+The cart's optional **Notes for the kitchen** field is saved with online pickup orders and included in WhatsApp messages. In `/staff`, choose **Print KOT** on an order to see the 80 mm preview, then choose **Print KOT** in the preview to open the browser's print dialog. Select an 80 mm receipt roll in the print settings; the ticket includes the order number, time, customer, item quantities, and notes.
+
+#### Test Phase 4
+
+1. Run the migration above, then deploy the updated frontend. Confirm the migration finishes successfully before deploying.
+2. Sign in to `/staff` with an approved account. Submit a clearly labeled test pickup order with an available menu item and a short kitchen note. This creates a real order and may alert staff, so coordinate the test with the team or use a non-production Supabase project.
+3. In Supabase **Table Editor > public.orders**, verify the new row has an `order_number`, the note in `notes`, and the expected item/quantity snapshot.
+4. In the staff dashboard, verify the order card shows the kitchen note. Choose **Print KOT** and confirm the preview shows the order number, local time, customer name, item names and quantities, and note. Choose **Print KOT** again and verify the browser print preview uses an 80 mm page.
+5. Submit an order without notes to verify the order still succeeds and the printed ticket shows `None` under notes. Use WhatsApp ordering to verify a supplied note appears in the prefilled message; WhatsApp remains separate and does not create a database order.
+
 ## WhatsApp and business configuration
 
 The WhatsApp number is used for the site's contact links and the WhatsApp checkout option. Set it in international format without `+`, spaces or dashes:

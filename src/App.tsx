@@ -14,6 +14,7 @@ import { useMenu } from './hooks/useMenu'
 import { isSupabaseConfigured } from './lib/supabase'
 import { createOrder } from './services/ordering'
 import QRCodePage from './pages/QRCodePage'
+import StaffPage from './pages/StaffPage'
 
 const {
   address,
@@ -362,6 +363,7 @@ function CartDrawer({
 }) {
   const [name, setName] = useState('')
   const [phone, setPhone] = useState('')
+  const [notes, setNotes] = useState('')
   const [fulfillment, setFulfillment] = useState<'Takeaway' | 'Delivery'>('Takeaway')
   const [deliveryAddress, setDeliveryAddress] = useState('')
   const [error, setError] = useState('')
@@ -426,6 +428,7 @@ function CartDrawer({
       `Name: ${name.trim()}`,
       `Phone: ${phone.trim()}`,
       ...(fulfillment === 'Delivery' ? [`Address: ${deliveryAddress.trim()}`] : []),
+      ...(notes.trim() ? [`Notes: ${notes.trim()}`] : []),
       '',
       'Please confirm availability and final order details. This message does not confirm the order.',
     ]
@@ -445,11 +448,13 @@ function CartDrawer({
         requestId,
         customerName: name.trim(),
         customerPhone: phone,
+        notes: notes.trim(),
         expectedSubtotal: cart.subtotal,
         items: cart.items.map(item => ({ id: item.id, quantity: item.quantity })),
       })
-      setConfirmation(`Order request submitted. Reference: ${order.orderId}. Total: ₹${order.subtotal}.`)
+      setConfirmation(`Order request submitted. Order #${order.orderNumber}. Total: ₹${order.subtotal}.`)
       cart.clearCart()
+      setNotes('')
       setRequestId(crypto.randomUUID())
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'The order could not be submitted. Please try again.')
@@ -510,6 +515,7 @@ function CartDrawer({
               <label>Name<input value={name} onChange={e => setName(e.target.value)} placeholder="Your name" required /></label>
               <label>Phone<input value={phone} onChange={e => setPhone(e.target.value)} placeholder="Phone number" type="tel" required /></label>
             </div>
+            <label className="notes-label">Notes for the kitchen<textarea value={notes} onChange={e => setNotes(e.target.value)} placeholder="Optional · up to 500 characters" maxLength={500} rows={2} /></label>
             <fieldset><legend>Order type</legend><label><input type="radio" name="fulfillment" checked={fulfillment === 'Takeaway'} onChange={() => setFulfillment('Takeaway')} /> Takeaway</label><label><input type="radio" name="fulfillment" checked={fulfillment === 'Delivery'} onChange={() => setFulfillment('Delivery')} /> Delivery</label></fieldset>
             {onlineOrdering && <p className="checkout-note">Online pickup requires a 10-digit phone number. Delivery remains available through WhatsApp.</p>}
             {fulfillment === 'Delivery' && <label className="address-label">Delivery address<textarea value={deliveryAddress} onChange={e => setDeliveryAddress(e.target.value)} placeholder="Enter complete delivery address" required /></label>}
@@ -607,6 +613,7 @@ export default function App() {
     <Routes>
       <Route path="/" element={<HomePage />} />
       <Route path="/qr-code" element={<QRCodePage />} />
+      <Route path="/staff" element={<StaffPage />} />
     </Routes>
   )
 }

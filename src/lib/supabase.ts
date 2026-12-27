@@ -17,13 +17,15 @@ type MenuItemRow = {
   created_at: string
 }
 
-type OrderRow = {
+export type OrderRow = {
   id: string
+  order_number: number
   request_id: string
   customer_name: string
   customer_phone: string
   fulfillment: string
   delivery_address: string | null
+  notes: string
   items: Json
   subtotal: number
   status: string
@@ -52,17 +54,33 @@ type Database = {
     }
     Views: Record<string, never>
     Functions: {
+      is_approved_staff: {
+        Args: Record<string, never>
+        Returns: boolean
+      }
       place_order: {
         Args: {
           p_request_id: string
           p_customer_name: string
           p_customer_phone: string
+          p_notes: string
           p_fulfillment: string
           p_delivery_address: string | null
           p_expected_subtotal: number
           p_items: Json
         }
         Returns: Json
+      }
+      staff_list_orders: {
+        Args: Record<string, never>
+        Returns: OrderRow[]
+      }
+      staff_update_order_status: {
+        Args: {
+          p_order_id: string
+          p_new_status: string
+        }
+        Returns: string
       }
     }
     Enums: Record<string, never>

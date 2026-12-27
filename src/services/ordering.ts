@@ -5,12 +5,14 @@ export type OrderInput = {
   requestId: string
   customerName: string
   customerPhone: string
+  notes: string
   expectedSubtotal: number
   items: Array<Pick<MenuItem, 'id'> & { quantity: number }>
 }
 
 export type OrderConfirmation = {
   orderId: string
+  orderNumber: number
   subtotal: number
 }
 
@@ -49,6 +51,7 @@ export async function createOrder(input: OrderInput): Promise<OrderConfirmation>
     p_request_id: input.requestId,
     p_customer_name: input.customerName,
     p_customer_phone: input.customerPhone,
+    p_notes: input.notes,
     p_fulfillment: 'Takeaway',
     p_delivery_address: null,
     p_expected_subtotal: input.expectedSubtotal,
@@ -62,10 +65,11 @@ export async function createOrder(input: OrderInput): Promise<OrderConfirmation>
     typeof data !== 'object' ||
     Array.isArray(data) ||
     typeof data.order_id !== 'string' ||
+    typeof data.order_number !== 'number' ||
     typeof data.subtotal !== 'number'
   ) {
     throw new Error('The order was submitted, but the confirmation response was invalid. Please contact the restaurant before retrying.')
   }
 
-  return { orderId: data.order_id, subtotal: data.subtotal }
+  return { orderId: data.order_id, orderNumber: data.order_number, subtotal: data.subtotal }
 }
