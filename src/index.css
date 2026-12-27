@@ -234,6 +234,7 @@ fieldset label { display:flex; align-items:center; gap:5px; }
 .clear-cart, .whatsapp-order, .place-order { height:46px; border-radius:6px; font-weight:900; cursor:pointer; }
 .clear-cart { width:100px; border:1px solid var(--line); background:white; }
 .whatsapp-order { flex:1; border:0; background:#22a66a; color:white; }
+.whatsapp-alternative { width:100%; height:44px; margin-top:8px; flex:initial; }
 .place-order { flex:1; border:0; background:var(--orange); color:white; }
 .order-confirmation > svg { color:#2f8e46; }
 

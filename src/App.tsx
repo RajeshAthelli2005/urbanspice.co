@@ -376,55 +376,37 @@ function CartDrawer({
     if (cart.items.length > 0) setConfirmation('')
   }, [cart.items.length])
 
-  const submitOrder = async () => {
+  const validateOrderDetails = () => {
     setError('')
     if (!name.trim() || !phone.trim()) {
       setError('Please enter your name and phone number.')
-      return
+      return false
     }
     if (fulfillment === 'Delivery' && !deliveryAddress.trim()) {
       setError('Please enter a delivery address.')
-      return
+      return false
     }
     if (!cart.items.length) {
       setError('Your cart is empty.')
-      return
+      return false
     }
     if (onlineOrdering && !menuReady) {
       setError('The menu is still loading. Please wait and try again.')
-      return
+      return false
     }
     if (cart.unavailableCount > 0) {
       setError('Some items are no longer available. Remove them from your cart before ordering.')
-      return
+      return false
     }
-    if (!onlineOrdering && !whatsappPlaceholder) {
+    return true
+  }
+
+  const sendOrderOnWhatsApp = () => {
+    if (!validateOrderDetails()) return
+    if (!whatsappPlaceholder) {
       setError('WhatsApp ordering is not configured yet. The restaurant owner needs to set VITE_WHATSAPP_NUMBER.')
       return
     }
-    if (onlineOrdering) {
-      setSubmitting(true)
-      try {
-        const order = await createOrder({
-          requestId,
-          customerName: name.trim(),
-          customerPhone: phone.trim(),
-          fulfillment,
-          deliveryAddress: deliveryAddress.trim(),
-          expectedSubtotal: cart.subtotal,
-          items: cart.items.map(item => ({ id: item.id, quantity: item.quantity })),
-        })
-        setConfirmation(`Order request submitted. Reference: ${order.orderId}. Total: ₹${order.subtotal}.`)
-        cart.clearCart()
-        setRequestId(crypto.randomUUID())
-      } catch (cause) {
-        setError(cause instanceof Error ? cause.message : 'The order could not be submitted. Please try again.')
-      } finally {
-        setSubmitting(false)
-      }
-      return
-    }
-
     const lines = [
       'Hello UrbanSpice.co,',
       'I would like to place an order:',
@@ -440,6 +422,34 @@ function CartDrawer({
       'Please confirm availability and final order details. This message does not confirm the order.',
     ]
     window.open(`https://wa.me/${whatsappPlaceholder}?text=${encodeURIComponent(lines.join('\n'))}`, '_blank', 'noopener,noreferrer')
+  }
+
+  const submitOrder = async () => {
+    if (!validateOrderDetails()) return
+    if (!onlineOrdering) {
+      setError('Supabase online ordering is not configured yet.')
+      return
+    }
+
+    setSubmitting(true)
+    try {
+      const order = await createOrder({
+        requestId,
+        customerName: name.trim(),
+        customerPhone: phone.trim(),
+        fulfillment,
+        deliveryAddress: deliveryAddress.trim(),
+        expectedSubtotal: cart.subtotal,
+        items: cart.items.map(item => ({ id: item.id, quantity: item.quantity })),
+      })
+      setConfirmation(`Order request submitted. Reference: ${order.orderId}. Total: ₹${order.subtotal}.`)
+      cart.clearCart()
+      setRequestId(crypto.randomUUID())
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'The order could not be submitted. Please try again.')
+    } finally {
+      setSubmitting(false)
+    }
   }
 
   return (
@@ -484,7 +494,7 @@ function CartDrawer({
           )}
         </div>
         {cart.items.length > 0 && (
-          <form id="cart-checkout" className="checkout" onSubmit={e => { e.preventDefault(); void submitOrder() }}>
+          <form id="cart-checkout" className="checkout" onSubmit={e => { e.preventDefault(); onlineOrdering ? void submitOrder() : sendOrderOnWhatsApp() }}>
             <div className="total-row"><span>Subtotal</span><strong>₹{cart.subtotal}</strong></div>
             <div className="total-row final"><span>Total</span><strong>₹{cart.subtotal}</strong></div>
             {eligibleOffer && (
@@ -500,9 +510,19 @@ function CartDrawer({
             <div className="checkout-actions">
               <button type="button" className="clear-cart" onClick={cart.clearCart}>Clear cart</button>
               <button type="submit" className={onlineOrdering ? 'place-order' : 'whatsapp-order'} disabled={submitting || cart.unavailableCount > 0 || (onlineOrdering && !menuReady)}>
-                {submitting ? 'Submitting...' : onlineOrdering ? 'Place order' : 'Order on WhatsApp'}
+                {submitting ? 'Submitting...' : onlineOrdering ? 'Place order online' : 'Order on WhatsApp'}
               </button>
             </div>
+            {onlineOrdering && (
+              <button
+                type="button"
+                className="whatsapp-order whatsapp-alternative"
+                onClick={sendOrderOnWhatsApp}
+                disabled={submitting || cart.unavailableCount > 0 || !menuReady}
+              >
+                Continue on WhatsApp instead
+              </button>
+            )}
           </form>
         )}
       </aside>

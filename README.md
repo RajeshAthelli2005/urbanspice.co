@@ -37,13 +37,20 @@ VITE_SUPABASE_ANON_KEY=your-public-anon-or-publishable-key
 
 The publishable/anon key is used by the browser and is not a secret. Never use or expose the `service_role` key in frontend code, `.env` files used by Vite, or GitHub Pages variables. Row level security keeps order records private; the database function calculates prices from the menu table and accepts no client-supplied item prices.
 
-For GitHub Pages, add `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` as repository **Variables** under Settings > Secrets and variables > Actions. The deployment workflow passes them into the public build. Until these values are configured, the website retains its existing WhatsApp checkout. Once configured, it loads the menu from Supabase and submits orders there.
+For GitHub Pages, add `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` as repository **Variables** under Settings > Secrets and variables > Actions. The deployment workflow passes them into the public build. Once configured, the site loads its menu from Supabase and offers both **Place order online** (saved to Supabase) and **Continue on WhatsApp instead** (opens a prefilled message).
 
 Submitted orders can be reviewed in Supabase **Table Editor > public.orders**. The database stores customer contact details, fulfillment choice, item/price snapshots, and the server-calculated subtotal. This checkout does not collect payment details.
 
+### Testing the menu and cart
+
+1. Run `npm run dev` and open the local Vite URL on a phone or narrow browser viewport.
+2. Confirm menu items and prices match `public.menu_items` in Supabase. Search and filter categories, add an item, and check that plus/minus quantity controls update the cart subtotal.
+3. Select **Continue on WhatsApp instead** to verify the prefilled order message opens. You do not need to send the message; this path does not insert a row into `orders`.
+4. To test the online path, select **Place order online** using your own details. This creates a real order row; confirm it appears in Supabase **Table Editor > public.orders**. No payment is collected.
+
 ## WhatsApp and business configuration
 
-The WhatsApp number is still used for the site's contact links and as a checkout fallback when Supabase is not configured. Set it in international format without `+`, spaces or dashes:
+The WhatsApp number is used for the site's contact links and the WhatsApp checkout option. Set it in international format without `+`, spaces or dashes:
 
 ```env
 VITE_WHATSAPP_NUMBER=919652858649
