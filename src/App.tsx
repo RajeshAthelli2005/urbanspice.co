@@ -376,14 +376,22 @@ function CartDrawer({
     if (cart.items.length > 0) setConfirmation('')
   }, [cart.items.length])
 
-  const validateOrderDetails = () => {
+  const validateOrderDetails = (isOnlineOrder = false) => {
     setError('')
     if (!name.trim() || !phone.trim()) {
       setError('Please enter your name and phone number.')
       return false
     }
+    if (isOnlineOrder && !/^[0-9]{10}$/.test(phone)) {
+      setError('Enter a 10-digit phone number for online pickup.')
+      return false
+    }
     if (fulfillment === 'Delivery' && !deliveryAddress.trim()) {
       setError('Please enter a delivery address.')
+      return false
+    }
+    if (isOnlineOrder && fulfillment !== 'Takeaway') {
+      setError('Online orders are pickup only. Use WhatsApp for delivery.')
       return false
     }
     if (!cart.items.length) {
@@ -425,7 +433,7 @@ function CartDrawer({
   }
 
   const submitOrder = async () => {
-    if (!validateOrderDetails()) return
+    if (!validateOrderDetails(true)) return
     if (!onlineOrdering) {
       setError('Supabase online ordering is not configured yet.')
       return
@@ -436,9 +444,7 @@ function CartDrawer({
       const order = await createOrder({
         requestId,
         customerName: name.trim(),
-        customerPhone: phone.trim(),
-        fulfillment,
-        deliveryAddress: deliveryAddress.trim(),
+        customerPhone: phone,
         expectedSubtotal: cart.subtotal,
         items: cart.items.map(item => ({ id: item.id, quantity: item.quantity })),
       })
@@ -505,12 +511,13 @@ function CartDrawer({
               <label>Phone<input value={phone} onChange={e => setPhone(e.target.value)} placeholder="Phone number" type="tel" required /></label>
             </div>
             <fieldset><legend>Order type</legend><label><input type="radio" name="fulfillment" checked={fulfillment === 'Takeaway'} onChange={() => setFulfillment('Takeaway')} /> Takeaway</label><label><input type="radio" name="fulfillment" checked={fulfillment === 'Delivery'} onChange={() => setFulfillment('Delivery')} /> Delivery</label></fieldset>
+            {onlineOrdering && <p className="checkout-note">Online pickup requires a 10-digit phone number. Delivery remains available through WhatsApp.</p>}
             {fulfillment === 'Delivery' && <label className="address-label">Delivery address<textarea value={deliveryAddress} onChange={e => setDeliveryAddress(e.target.value)} placeholder="Enter complete delivery address" required /></label>}
             {error && <p className="form-error" role="alert">{error}</p>}
             <div className="checkout-actions">
               <button type="button" className="clear-cart" onClick={cart.clearCart}>Clear cart</button>
-              <button type="submit" className={onlineOrdering ? 'place-order' : 'whatsapp-order'} disabled={submitting || cart.unavailableCount > 0 || (onlineOrdering && !menuReady)}>
-                {submitting ? 'Submitting...' : onlineOrdering ? 'Place order online' : 'Order on WhatsApp'}
+              <button type="submit" className={onlineOrdering ? 'place-order' : 'whatsapp-order'} disabled={submitting || cart.unavailableCount > 0 || (onlineOrdering && (!menuReady || fulfillment !== 'Takeaway'))}>
+                {submitting ? 'Submitting...' : onlineOrdering ? 'Place pickup order online' : 'Order on WhatsApp'}
               </button>
             </div>
             {onlineOrdering && (

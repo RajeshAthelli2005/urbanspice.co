@@ -26,9 +26,10 @@ npm run preview
 ## Supabase online ordering
 
 1. In the Supabase project used by UrbanSpice, open **SQL Editor** and create a new query.
-2. Copy and run the complete [`supabase/setup.sql`](./supabase/setup.sql) file. It creates the `public.menu_items` and `public.orders` tables, enables row level security, and installs the `place_order` function. It also inserts only the 48 menu entries and prices currently present in `src/data/menuData.ts`; it does not add new products or prices. Review those existing prices before running the setup.
-3. In Supabase **Project Settings > API**, copy the Project URL and the public publishable/anon key.
-4. For local development, copy `.env.example` to `.env` and set:
+2. For a new Supabase project, copy and run [`supabase/setup.sql`](./supabase/setup.sql). It creates the `public.menu_items` and `public.orders` tables, enables row level security, and seeds only the 48 menu entries and prices currently present in `src/data/menuData.ts`. Review those existing prices before running the setup. Do not rerun setup on the live project.
+3. Run the Phase 2 migration described below to install the current pickup-order function.
+4. In Supabase **Project Settings > API**, copy the Project URL and the public publishable/anon key.
+5. For local development, copy `.env.example` to `.env` and set:
 
 ```env
 VITE_SUPABASE_URL=https://your-project.supabase.co
@@ -37,16 +38,30 @@ VITE_SUPABASE_ANON_KEY=your-public-anon-or-publishable-key
 
 The publishable/anon key is used by the browser and is not a secret. Never use or expose the `service_role` key in frontend code, `.env` files used by Vite, or GitHub Pages variables. Row level security keeps order records private; the database function calculates prices from the menu table and accepts no client-supplied item prices.
 
-For GitHub Pages, add `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` as repository **Variables** under Settings > Secrets and variables > Actions. The deployment workflow passes them into the public build. Once configured, the site loads its menu from Supabase and offers both **Place order online** (saved to Supabase) and **Continue on WhatsApp instead** (opens a prefilled message).
+For GitHub Pages, add `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` as repository **Variables** under Settings > Secrets and variables > Actions. The deployment workflow passes them into the public build. Once configured, the site loads its menu from Supabase and offers **Place pickup order online** (saved to Supabase) and **Continue on WhatsApp instead** (opens a prefilled message).
 
 Submitted orders can be reviewed in Supabase **Table Editor > public.orders**. The database stores customer contact details, fulfillment choice, item/price snapshots, and the server-calculated subtotal. This checkout does not collect payment details.
+
+### Phase 2: pickup orders and repeat-order protection
+
+In Supabase **SQL Editor**, create a new query, copy the complete [`supabase/phase2_pickup_orders.sql`](./supabase/phase2_pickup_orders.sql) file into it, and run it. This safely replaces the order function and adds a phone/time lookup index; it does not drop tables, alter menu data, or rewrite existing orders.
+
+The online checkout accepts pickup orders only and requires a name plus exactly 10 digits. Delivery remains available through WhatsApp. The database checks that every requested menu item is available, calculates its price and subtotal from `public.menu_items`, and stores that snapshot. It also allows at most one new order per phone number every 60 seconds. Retries using the same request ID return the already-created order rather than creating another one. These protections use the existing public RPC and RLS setup; do not put a `service_role` key in the website.
+
+### Testing Phase 2
+
+1. Deploy the site after running the SQL migration. Refresh it and add an available menu item to the cart.
+2. Try **Place pickup order online** with a name and a phone value that is not exactly 10 digits. The order should be rejected without creating a row.
+3. Use a valid 10-digit phone number and submit one pickup order. This creates a real row in `public.orders`; confirm its item snapshot and subtotal there.
+4. Before 60 seconds pass, make a separate order with the same phone number. The database should reject it with a wait message and create no second row. A retry of the original request itself is idempotent.
+5. Select **Delivery** and confirm the online button is disabled while WhatsApp remains available. WhatsApp checkout does not create an `orders` row.
 
 ### Testing the menu and cart
 
 1. Run `npm run dev` and open the local Vite URL on a phone or narrow browser viewport.
 2. Confirm menu items and prices match `public.menu_items` in Supabase. Search and filter categories, add an item, and check that plus/minus quantity controls update the cart subtotal.
 3. Select **Continue on WhatsApp instead** to verify the prefilled order message opens. You do not need to send the message; this path does not insert a row into `orders`.
-4. To test the online path, select **Place order online** using your own details. This creates a real order row; confirm it appears in Supabase **Table Editor > public.orders**. No payment is collected.
+4. To test the online path, select **Place pickup order online** using your own details. This creates a real order row; confirm it appears in Supabase **Table Editor > public.orders**. No payment is collected.
 
 ## WhatsApp and business configuration
 

@@ -5,8 +5,6 @@ export type OrderInput = {
   requestId: string
   customerName: string
   customerPhone: string
-  fulfillment: 'Takeaway' | 'Delivery'
-  deliveryAddress: string
   expectedSubtotal: number
   items: Array<Pick<MenuItem, 'id'> & { quantity: number }>
 }
@@ -51,8 +49,8 @@ export async function createOrder(input: OrderInput): Promise<OrderConfirmation>
     p_request_id: input.requestId,
     p_customer_name: input.customerName,
     p_customer_phone: input.customerPhone,
-    p_fulfillment: input.fulfillment,
-    p_delivery_address: input.fulfillment === 'Delivery' ? input.deliveryAddress : null,
+    p_fulfillment: 'Takeaway',
+    p_delivery_address: null,
     p_expected_subtotal: input.expectedSubtotal,
     p_items: items,
   })
