@@ -40,6 +40,8 @@ jobs:
           VITE_INSTAGRAM_URL: ${{ vars.VITE_INSTAGRAM_URL }}
           VITE_FACEBOOK_URL: ${{ vars.VITE_FACEBOOK_URL }}
           VITE_YOUTUBE_URL: ${{ vars.VITE_YOUTUBE_URL }}
+          VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL }}
+          VITE_SUPABASE_ANON_KEY: ${{ vars.VITE_SUPABASE_ANON_KEY }}
       - name: Configure Pages
         uses: actions/configure-pages@v5
       - name: Upload Pages artifact

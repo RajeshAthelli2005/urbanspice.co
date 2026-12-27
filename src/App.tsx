@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { motion } from 'framer-motion'
 import { Link, Route, Routes } from 'react-router-dom'
 import {
@@ -6,10 +6,13 @@ import {
   Minus, Phone, Plus, Search, ShoppingBag, Trash2, UtensilsCrossed, X,
   Mail, GitBranch, Globe, CircleUserRound,
 } from 'lucide-react'
-import { categories, menuItems, type MenuCategory } from './data/menuData'
+import { categories, type MenuCategory, type MenuItem } from './data/menuData'
 import { grandOpeningPromotion } from './data/promotions'
 import { businessInfo } from './data/businessInfo'
 import { useCart, type CartItem } from './hooks/useCart'
+import { useMenu } from './hooks/useMenu'
+import { isSupabaseConfigured } from './lib/supabase'
+import { createOrder } from './services/ordering'
 import QRCodePage from './pages/QRCodePage'
 
 const {
@@ -59,7 +62,7 @@ function Navbar({ cartCount, onCart }: { cartCount: number; onCart: () => void }
   )
 }
 
-function Hero({ onCart }: { onCart: () => void }) {
+function Hero({ onCart, onlineOrdering }: { onCart: () => void; onlineOrdering: boolean }) {
   return (
     <section className="hero" id="home">
       <div className="hero-overlay" />
@@ -76,7 +79,7 @@ function Hero({ onCart }: { onCart: () => void }) {
         <div className="hero-actions">
           <a className="button primary" href="#menu">Explore Menu <ArrowRight size={18} /></a>
           <button className="button whatsapp" onClick={onCart}>
-            Order on WhatsApp
+            {onlineOrdering ? 'Start Online Order' : 'Order on WhatsApp'}
           </button>
           <a className="button ghost" href="#contact"><MapPin size={18} /> Find Our Location</a>
         </div>
@@ -108,7 +111,7 @@ function About() {
   )
 }
 
-function MenuCard({ item, onAdd }: { item: typeof menuItems[number]; onAdd: (item: typeof menuItems[number]) => void }) {
+function MenuCard({ item, onAdd }: { item: MenuItem; onAdd: (item: MenuItem) => void }) {
   return (
     <motion.article className="menu-card" layout initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }}>
       <div className="menu-card-image">
@@ -131,13 +134,23 @@ function MenuCard({ item, onAdd }: { item: typeof menuItems[number]; onAdd: (ite
   )
 }
 
-function MenuSection({ onAdd }: { onAdd: (item: typeof menuItems[number]) => void }) {
+function MenuSection({
+  items,
+  status,
+  error,
+  onAdd,
+}: {
+  items: MenuItem[]
+  status: 'loading' | 'ready' | 'error'
+  error: string
+  onAdd: (item: MenuItem) => void
+}) {
   const [category, setCategory] = useState<'All' | MenuCategory>('All')
   const [query, setQuery] = useState('')
-  const visible = useMemo(() => menuItems.filter(item =>
+  const visible = useMemo(() => (status === 'ready' ? items : []).filter(item =>
     (category === 'All' || item.category === category) &&
     item.name.toLowerCase().includes(query.toLowerCase())
-  ), [category, query])
+  ), [category, items, query, status])
 
   return (
     <section className="section menu-section" id="menu">
@@ -157,11 +170,20 @@ function MenuSection({ onAdd }: { onAdd: (item: typeof menuItems[number]) => voi
             <button key={item} className={category === item ? 'active' : ''} onClick={() => setCategory(item)}>{item}</button>
           ))}
         </div>
-        <p className="result-count">{visible.length} item{visible.length === 1 ? '' : 's'}{query ? ` matching "${query}"` : ''}</p>
-        <motion.div className="menu-grid" layout>
-          {visible.map(item => <MenuCard key={item.id} item={item} onAdd={onAdd} />)}
-        </motion.div>
-        {visible.length === 0 && <div className="empty-state">No menu items found. Try another search.</div>}
+        {status === 'loading' && <div className="empty-state" role="status">Loading the current menu...</div>}
+        {status === 'error' && <div className="empty-state" role="alert">{error}</div>}
+        {status === 'ready' && items.length === 0 && (
+          <div className="empty-state">The online menu is not available yet. Please contact the restaurant.</div>
+        )}
+        {status === 'ready' && items.length > 0 && (
+          <>
+            <p className="result-count">{visible.length} item{visible.length === 1 ? '' : 's'}{query ? ` matching "${query}"` : ''}</p>
+            <motion.div className="menu-grid" layout>
+              {visible.map(item => <MenuCard key={item.id} item={item} onAdd={onAdd} />)}
+            </motion.div>
+            {visible.length === 0 && <div className="empty-state">No menu items found. Try another search.</div>}
+          </>
+        )}
       </div>
     </section>
   )
@@ -323,17 +345,38 @@ function Contact() {
   )
 }
 
-function CartDrawer({ open, onClose, cart }: { open: boolean; onClose: () => void; cart: ReturnType<typeof useCart> }) {
+function CartDrawer({
+  open,
+  onClose,
+  cart,
+  catalog,
+  onlineOrdering,
+  menuReady,
+}: {
+  open: boolean
+  onClose: () => void
+  cart: ReturnType<typeof useCart>
+  catalog: MenuItem[]
+  onlineOrdering: boolean
+  menuReady: boolean
+}) {
   const [name, setName] = useState('')
   const [phone, setPhone] = useState('')
   const [fulfillment, setFulfillment] = useState<'Takeaway' | 'Delivery'>('Takeaway')
   const [deliveryAddress, setDeliveryAddress] = useState('')
   const [error, setError] = useState('')
+  const [confirmation, setConfirmation] = useState('')
+  const [submitting, setSubmitting] = useState(false)
+  const [requestId, setRequestId] = useState(() => crypto.randomUUID())
   const eligibleOffer = grandOpeningPromotion.enabled && !grandOpeningPromotion.stackOffers
     ? [...grandOpeningPromotion.offers].reverse().find(offer => cart.subtotal > offer.minimumBill)
     : undefined
 
-  const orderOnWhatsApp = () => {
+  useEffect(() => {
+    if (cart.items.length > 0) setConfirmation('')
+  }, [cart.items.length])
+
+  const submitOrder = async () => {
     setError('')
     if (!name.trim() || !phone.trim()) {
       setError('Please enter your name and phone number.')
@@ -347,10 +390,41 @@ function CartDrawer({ open, onClose, cart }: { open: boolean; onClose: () => voi
       setError('Your cart is empty.')
       return
     }
-    if (!whatsappPlaceholder) {
+    if (onlineOrdering && !menuReady) {
+      setError('The menu is still loading. Please wait and try again.')
+      return
+    }
+    if (cart.unavailableCount > 0) {
+      setError('Some items are no longer available. Remove them from your cart before ordering.')
+      return
+    }
+    if (!onlineOrdering && !whatsappPlaceholder) {
       setError('WhatsApp ordering is not configured yet. The restaurant owner needs to set VITE_WHATSAPP_NUMBER.')
       return
     }
+    if (onlineOrdering) {
+      setSubmitting(true)
+      try {
+        const order = await createOrder({
+          requestId,
+          customerName: name.trim(),
+          customerPhone: phone.trim(),
+          fulfillment,
+          deliveryAddress: deliveryAddress.trim(),
+          expectedSubtotal: cart.subtotal,
+          items: cart.items.map(item => ({ id: item.id, quantity: item.quantity })),
+        })
+        setConfirmation(`Order request submitted. Reference: ${order.orderId}. Total: ₹${order.subtotal}.`)
+        cart.clearCart()
+        setRequestId(crypto.randomUUID())
+      } catch (cause) {
+        setError(cause instanceof Error ? cause.message : 'The order could not be submitted. Please try again.')
+      } finally {
+        setSubmitting(false)
+      }
+      return
+    }
+
     const lines = [
       'Hello UrbanSpice.co,',
       'I would like to place an order:',
@@ -375,18 +449,20 @@ function CartDrawer({ open, onClose, cart }: { open: boolean; onClose: () => voi
         <div className="cart-header"><div><p>My Order</p><span>{cart.count} item{cart.count === 1 ? '' : 's'}</span></div><button onClick={onClose} aria-label="Close cart"><X /></button></div>
         <div className="cart-content">
           {cart.items.length === 0 ? (
-            <div className="cart-empty"><ShoppingBag size={42} /><h3>Your cart is empty</h3><p>Add something delicious to begin.</p></div>
+            confirmation
+              ? <div className="cart-empty order-confirmation" role="status"><ShoppingBag size={42} /><h3>Thank you!</h3><p>{confirmation}</p><p>The restaurant will confirm availability and order details.</p></div>
+              : <div className="cart-empty"><ShoppingBag size={42} /><h3>Your cart is empty</h3><p>Add something delicious to begin.</p></div>
           ) : (
             <>
               <div className="cart-items">
                 {cart.items.map((item: CartItem) => (
                   <div className="cart-item" key={item.id}>
                     <img src={item.image} alt="" />
-                    <div className="cart-item-info"><h4>{item.name}</h4><strong>₹{item.price * item.quantity}</strong>
+                    <div className="cart-item-info"><h4>{item.name}</h4><strong>{item.isAvailable === false ? 'Unavailable' : `₹${item.price * item.quantity}`}</strong>
                       <div className="quantity">
-                        <button onClick={() => cart.decreaseItem(item.id)} aria-label={`Decrease ${item.name}`}><Minus size={14} /></button>
+                        <button onClick={() => cart.decreaseItem(item.id)} aria-label={`Decrease ${item.name}`} disabled={item.isAvailable === false}><Minus size={14} /></button>
                         <span>{item.quantity}</span>
-                        <button onClick={() => cart.addItem(item)} aria-label={`Increase ${item.name}`}><Plus size={14} /></button>
+                        <button onClick={() => cart.addItem(item)} aria-label={`Increase ${item.name}`} disabled={item.isAvailable === false}><Plus size={14} /></button>
                       </div>
                     </div>
                     <button className="remove" onClick={() => cart.removeItem(item.id)} aria-label={`Remove ${item.name}`}><Trash2 size={16} /></button>
@@ -394,20 +470,21 @@ function CartDrawer({ open, onClose, cart }: { open: boolean; onClose: () => voi
                 ))}
               </div>
               <div className="cart-extras">
-                <button onClick={() => {
-                  const extra = menuItems.find(item => item.id === 'extra-cheese')
-                  if (extra) cart.addItem(extra)
-                }}>+ Extra Cheese · ₹20</button>
-                <button onClick={() => {
-                  const extra = menuItems.find(item => item.id === 'extra-egg')
-                  if (extra) cart.addItem(extra)
-                }}>+ Extra Egg · ₹20</button>
+                {(['extra-cheese', 'extra-egg'] as const).map(id => {
+                  const extra = catalog.find(item => item.id === id)
+                  const label = id === 'extra-cheese' ? 'Extra Cheese' : 'Extra Egg'
+                  return (
+                    <button key={id} disabled={!extra} onClick={() => { if (extra) cart.addItem(extra) }}>
+                      + {label}{extra ? ` · ₹${extra.price}` : ' · unavailable'}
+                    </button>
+                  )
+                })}
               </div>
             </>
           )}
         </div>
         {cart.items.length > 0 && (
-          <form id="cart-checkout" className="checkout" onSubmit={e => { e.preventDefault(); orderOnWhatsApp() }}>
+          <form id="cart-checkout" className="checkout" onSubmit={e => { e.preventDefault(); void submitOrder() }}>
             <div className="total-row"><span>Subtotal</span><strong>₹{cart.subtotal}</strong></div>
             <div className="total-row final"><span>Total</span><strong>₹{cart.subtotal}</strong></div>
             {eligibleOffer && (
@@ -420,7 +497,12 @@ function CartDrawer({ open, onClose, cart }: { open: boolean; onClose: () => voi
             <fieldset><legend>Order type</legend><label><input type="radio" name="fulfillment" checked={fulfillment === 'Takeaway'} onChange={() => setFulfillment('Takeaway')} /> Takeaway</label><label><input type="radio" name="fulfillment" checked={fulfillment === 'Delivery'} onChange={() => setFulfillment('Delivery')} /> Delivery</label></fieldset>
             {fulfillment === 'Delivery' && <label className="address-label">Delivery address<textarea value={deliveryAddress} onChange={e => setDeliveryAddress(e.target.value)} placeholder="Enter complete delivery address" required /></label>}
             {error && <p className="form-error" role="alert">{error}</p>}
-            <div className="checkout-actions"><button type="button" className="clear-cart" onClick={cart.clearCart}>Clear cart</button><button type="submit" className="whatsapp-order">Order on WhatsApp</button></div>
+            <div className="checkout-actions">
+              <button type="button" className="clear-cart" onClick={cart.clearCart}>Clear cart</button>
+              <button type="submit" className={onlineOrdering ? 'place-order' : 'whatsapp-order'} disabled={submitting || cart.unavailableCount > 0 || (onlineOrdering && !menuReady)}>
+                {submitting ? 'Submitting...' : onlineOrdering ? 'Place order' : 'Order on WhatsApp'}
+              </button>
+            </div>
           </form>
         )}
       </aside>
@@ -455,15 +537,21 @@ function Footer() {
 
 function HomePage() {
   const cart = useCart()
+  const menu = useMenu()
   const [cartOpen, setCartOpen] = useState(false)
+  const onlineOrdering = isSupabaseConfigured
+
+  useEffect(() => {
+    if (onlineOrdering && menu.status === 'ready') cart.syncCatalog(menu.items)
+  }, [cart.syncCatalog, menu.items, menu.status, onlineOrdering])
 
   return (
     <>
       <Navbar cartCount={cart.count} onCart={() => setCartOpen(true)} />
       <main>
-        <Hero onCart={() => setCartOpen(true)} />
+        <Hero onlineOrdering={onlineOrdering} onCart={() => setCartOpen(true)} />
         <About />
-        <MenuSection onAdd={item => { cart.addItem(item); setCartOpen(true) }} />
+        <MenuSection items={menu.items} status={menu.status} error={menu.error} onAdd={item => { cart.addItem(item); setCartOpen(true) }} />
         <Specials />
         <GrandOpeningOffers />
         <Gallery />
@@ -475,7 +563,14 @@ function HomePage() {
       <a className="floating-whatsapp" href={`https://wa.me/${whatsappPlaceholder}?text=${encodeURIComponent('Hello UrbanSpice.co, I would like to know more about your menu and place an order.')}`} target="_blank" rel="noopener noreferrer" aria-label="Message UrbanSpice.co on WhatsApp">
         <Phone size={21} /><span>Order</span>
       </a>
-      <CartDrawer open={cartOpen} onClose={() => setCartOpen(false)} cart={cart} />
+      <CartDrawer
+        open={cartOpen}
+        onClose={() => setCartOpen(false)}
+        cart={cart}
+        catalog={menu.items}
+        onlineOrdering={onlineOrdering}
+        menuReady={menu.status === 'ready'}
+      />
     </>
   )
 }
