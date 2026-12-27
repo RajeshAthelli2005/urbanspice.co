@@ -11,8 +11,9 @@ import { grandOpeningPromotion } from './data/promotions'
 import { businessInfo } from './data/businessInfo'
 import { useCart, type CartItem } from './hooks/useCart'
 import { useMenu } from './hooks/useMenu'
-import { isSupabaseConfigured } from './lib/supabase'
+import { isSupabaseConfigured, type DeliverySettingsRow } from './lib/supabase'
 import { createOrder } from './services/ordering'
+import { loadDeliverySettings } from './services/delivery'
 import QRCodePage from './pages/QRCodePage'
 import StaffPage from './pages/StaffPage'
 
@@ -364,8 +365,14 @@ function CartDrawer({
   const [name, setName] = useState('')
   const [phone, setPhone] = useState('')
   const [notes, setNotes] = useState('')
+  const [landmark, setLandmark] = useState('')
   const [fulfillment, setFulfillment] = useState<'Takeaway' | 'Delivery'>('Takeaway')
+  const [paymentMethod, setPaymentMethod] = useState<'cash_on_delivery' | 'upi_on_delivery'>('cash_on_delivery')
   const [deliveryAddress, setDeliveryAddress] = useState('')
+  const [customerLocation, setCustomerLocation] = useState<{ latitude: number; longitude: number } | null>(null)
+  const [locationStatus, setLocationStatus] = useState<'idle' | 'requesting' | 'ready' | 'denied' | 'error' | 'unavailable'>('idle')
+  const [deliverySettings, setDeliverySettings] = useState<DeliverySettingsRow | null>(null)
+  const [deliverySettingsError, setDeliverySettingsError] = useState('')
   const [error, setError] = useState('')
   const [confirmation, setConfirmation] = useState('')
   const [submitting, setSubmitting] = useState(false)
@@ -378,6 +385,56 @@ function CartDrawer({
     if (cart.items.length > 0) setConfirmation('')
   }, [cart.items.length])
 
+  useEffect(() => {
+    if (!onlineOrdering || fulfillment !== 'Delivery') return
+
+    let active = true
+    setDeliverySettings(null)
+    setDeliverySettingsError('')
+    void loadDeliverySettings()
+      .then(settings => {
+        if (active) setDeliverySettings(settings)
+      })
+      .catch(cause => {
+        if (active) {
+          setDeliverySettingsError(cause instanceof Error ? cause.message : 'Delivery settings could not be loaded.')
+        }
+      })
+
+    return () => {
+      active = false
+    }
+  }, [fulfillment, onlineOrdering])
+
+  const requestDeliveryLocation = () => {
+    setError('')
+    setCustomerLocation(null)
+    setLocationStatus('requesting')
+
+    if (!navigator.geolocation) {
+      setLocationStatus('unavailable')
+      setError('This browser cannot share your location. Use WhatsApp to request delivery.')
+      return
+    }
+
+    navigator.geolocation.getCurrentPosition(
+      position => {
+        setCustomerLocation({
+          latitude: position.coords.latitude,
+          longitude: position.coords.longitude,
+        })
+        setLocationStatus('ready')
+      },
+      cause => {
+        setLocationStatus(cause.code === cause.PERMISSION_DENIED ? 'denied' : 'error')
+        setError(cause.code === cause.PERMISSION_DENIED
+          ? 'Location permission was denied. Online delivery needs your location; use WhatsApp instead.'
+          : 'Could not get your location. Try again or use WhatsApp instead.')
+      },
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 },
+    )
+  }
+
   const validateOrderDetails = (isOnlineOrder = false) => {
     setError('')
     if (!name.trim() || !phone.trim()) {
@@ -385,15 +442,32 @@ function CartDrawer({
       return false
     }
     if (isOnlineOrder && !/^[0-9]{10}$/.test(phone)) {
-      setError('Enter a 10-digit phone number for online pickup.')
+      setError('Enter a 10-digit phone number for an online order.')
       return false
     }
     if (fulfillment === 'Delivery' && !deliveryAddress.trim()) {
       setError('Please enter a delivery address.')
       return false
     }
-    if (isOnlineOrder && fulfillment !== 'Takeaway') {
-      setError('Online orders are pickup only. Use WhatsApp for delivery.')
+    if (fulfillment === 'Delivery' && !landmark.trim()) {
+      setError('Please enter a nearby landmark for delivery.')
+      return false
+    }
+    if (isOnlineOrder && fulfillment === 'Delivery' && !customerLocation) {
+      setError('Allow location access before placing an online delivery order. WhatsApp is available if you cannot share location.')
+      return false
+    }
+    if (isOnlineOrder && fulfillment === 'Delivery' && !deliverySettings) {
+      setError(deliverySettingsError || 'Delivery settings are not available. Please use WhatsApp.')
+      return false
+    }
+    if (
+      isOnlineOrder &&
+      fulfillment === 'Delivery' &&
+      deliverySettings &&
+      cart.subtotal < deliverySettings.minimum_food_total
+    ) {
+      setError(`Online delivery requires at least ₹${deliverySettings.minimum_food_total} in food items.`)
       return false
     }
     if (!cart.items.length) {
@@ -428,6 +502,7 @@ function CartDrawer({
       `Name: ${name.trim()}`,
       `Phone: ${phone.trim()}`,
       ...(fulfillment === 'Delivery' ? [`Address: ${deliveryAddress.trim()}`] : []),
+      ...(fulfillment === 'Delivery' ? [`Landmark: ${landmark.trim()}`, `Payment preference: ${paymentMethod === 'cash_on_delivery' ? 'Cash on delivery' : 'UPI on delivery'}`, 'Delivery distance and charge to be confirmed by the restaurant.'] : []),
       ...(notes.trim() ? [`Notes: ${notes.trim()}`] : []),
       '',
       'Please confirm availability and final order details. This message does not confirm the order.',
@@ -449,12 +524,28 @@ function CartDrawer({
         customerName: name.trim(),
         customerPhone: phone,
         notes: notes.trim(),
+        fulfillment,
+        deliveryAddress: fulfillment === 'Delivery' ? deliveryAddress.trim() : null,
+        deliveryLandmark: fulfillment === 'Delivery' ? landmark.trim() : null,
+        customerLatitude: fulfillment === 'Delivery' ? customerLocation?.latitude ?? null : null,
+        customerLongitude: fulfillment === 'Delivery' ? customerLocation?.longitude ?? null : null,
+        paymentMethod: fulfillment === 'Delivery' ? paymentMethod : null,
         expectedSubtotal: cart.subtotal,
         items: cart.items.map(item => ({ id: item.id, quantity: item.quantity })),
       })
-      setConfirmation(`Order request submitted. Order #${order.orderNumber}. Total: ₹${order.subtotal}.`)
+      const distanceText = order.distanceKm === null ? '' : ` Distance: ${order.distanceKm.toFixed(2)} km.`
+      setConfirmation(
+        `Order #${order.orderNumber} submitted. Food: ₹${order.subtotal}.` +
+        (fulfillment === 'Delivery'
+          ? ` Delivery: ₹${order.deliveryCharge}. Total: ₹${order.total}.${distanceText}`
+          : ` Total: ₹${order.total}.`)
+      )
       cart.clearCart()
       setNotes('')
+      setDeliveryAddress('')
+      setLandmark('')
+      setCustomerLocation(null)
+      setLocationStatus('idle')
       setRequestId(crypto.randomUUID())
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'The order could not be submitted. Please try again.')
@@ -506,8 +597,17 @@ function CartDrawer({
         </div>
         {cart.items.length > 0 && (
           <form id="cart-checkout" className="checkout" onSubmit={e => { e.preventDefault(); onlineOrdering ? void submitOrder() : sendOrderOnWhatsApp() }}>
-            <div className="total-row"><span>Subtotal</span><strong>₹{cart.subtotal}</strong></div>
-            <div className="total-row final"><span>Total</span><strong>₹{cart.subtotal}</strong></div>
+            <div className="total-row"><span>Food subtotal</span><strong>₹{cart.subtotal}</strong></div>
+            {fulfillment === 'Delivery' && (
+              <div className="total-row">
+                <span>Delivery charge</span>
+                <strong>{onlineOrdering ? 'Calculated securely on submit' : 'Confirm on WhatsApp'}</strong>
+              </div>
+            )}
+            <div className="total-row final">
+              <span>{fulfillment === 'Delivery' ? 'Total after delivery' : 'Total'}</span>
+              <strong>{fulfillment === 'Delivery' ? 'Shown after server check' : `₹${cart.subtotal}`}</strong>
+            </div>
             {eligibleOffer && (
               <p className="eligible-offer">Highest eligible offer: {eligibleOffer.detail}</p>
             )}
@@ -516,14 +616,51 @@ function CartDrawer({
               <label>Phone<input value={phone} onChange={e => setPhone(e.target.value)} placeholder="Phone number" type="tel" required /></label>
             </div>
             <label className="notes-label">Notes for the kitchen<textarea value={notes} onChange={e => setNotes(e.target.value)} placeholder="Optional · up to 500 characters" maxLength={500} rows={2} /></label>
-            <fieldset><legend>Order type</legend><label><input type="radio" name="fulfillment" checked={fulfillment === 'Takeaway'} onChange={() => setFulfillment('Takeaway')} /> Takeaway</label><label><input type="radio" name="fulfillment" checked={fulfillment === 'Delivery'} onChange={() => setFulfillment('Delivery')} /> Delivery</label></fieldset>
-            {onlineOrdering && <p className="checkout-note">Online pickup requires a 10-digit phone number. Delivery remains available through WhatsApp.</p>}
-            {fulfillment === 'Delivery' && <label className="address-label">Delivery address<textarea value={deliveryAddress} onChange={e => setDeliveryAddress(e.target.value)} placeholder="Enter complete delivery address" required /></label>}
+            <fieldset><legend>Order type</legend><label><input type="radio" name="fulfillment" checked={fulfillment === 'Takeaway'} onChange={() => setFulfillment('Takeaway')} /> Pickup</label><label><input type="radio" name="fulfillment" checked={fulfillment === 'Delivery'} onChange={() => setFulfillment('Delivery')} /> Delivery</label></fieldset>
+            {fulfillment === 'Delivery' && onlineOrdering && deliverySettings && (
+              <p className="checkout-note">
+                Delivery within {deliverySettings.max_delivery_km} km: ₹{deliverySettings.first_tier_charge} up to {deliverySettings.first_tier_max_km} km, then ₹{deliverySettings.second_tier_charge}. Free delivery on food totals of ₹{deliverySettings.free_delivery_min_food_total} or more; minimum food total ₹{deliverySettings.minimum_food_total}.
+              </p>
+            )}
+            {deliverySettingsError && fulfillment === 'Delivery' && <p className="form-error" role="alert">{deliverySettingsError} WhatsApp ordering is still available.</p>}
+            {fulfillment === 'Delivery' && (
+              <>
+                <label className="address-label">Full delivery address<textarea value={deliveryAddress} onChange={e => setDeliveryAddress(e.target.value)} placeholder="House/flat, street, area, city and PIN code" maxLength={500} rows={2} required /></label>
+                <label className="address-label">Nearby landmark<input value={landmark} onChange={e => setLandmark(e.target.value)} placeholder="A nearby shop, building or junction" maxLength={150} required /></label>
+                <fieldset className="payment-options">
+                  <legend>Payment on delivery</legend>
+                  <label><input type="radio" name="payment-method" checked={paymentMethod === 'cash_on_delivery'} onChange={() => setPaymentMethod('cash_on_delivery')} /> Cash</label>
+                  <label><input type="radio" name="payment-method" checked={paymentMethod === 'upi_on_delivery'} onChange={() => setPaymentMethod('upi_on_delivery')} /> UPI</label>
+                </fieldset>
+                {onlineOrdering && (
+                  <div className="location-request">
+                    <button type="button" className="location-button" onClick={requestDeliveryLocation} disabled={locationStatus === 'requesting'}>
+                      <MapPin size={16} />
+                      {locationStatus === 'requesting' ? 'Getting location…' : locationStatus === 'ready' ? 'Refresh my location' : 'Share my location'}
+                    </button>
+                    <p role="status">
+                      {locationStatus === 'ready'
+                        ? 'Location captured. The server will check distance and delivery charge.'
+                        : locationStatus === 'denied' || locationStatus === 'unavailable'
+                          ? 'Location is unavailable; place this delivery request through WhatsApp instead.'
+                          : 'Allow browser location access to place an online delivery order.'}
+                    </p>
+                  </div>
+                )}
+              </>
+            )}
             {error && <p className="form-error" role="alert">{error}</p>}
             <div className="checkout-actions">
               <button type="button" className="clear-cart" onClick={cart.clearCart}>Clear cart</button>
-              <button type="submit" className={onlineOrdering ? 'place-order' : 'whatsapp-order'} disabled={submitting || cart.unavailableCount > 0 || (onlineOrdering && (!menuReady || fulfillment !== 'Takeaway'))}>
-                {submitting ? 'Submitting...' : onlineOrdering ? 'Place pickup order online' : 'Order on WhatsApp'}
+              <button
+                type="submit"
+                className={onlineOrdering ? 'place-order' : 'whatsapp-order'}
+                disabled={submitting || cart.unavailableCount > 0 || (onlineOrdering && (
+                  !menuReady ||
+                  (fulfillment === 'Delivery' && (locationStatus !== 'ready' || !deliverySettings))
+                ))}
+              >
+                {submitting ? 'Submitting...' : onlineOrdering ? `Place ${fulfillment === 'Delivery' ? 'delivery' : 'pickup'} order online` : 'Order on WhatsApp'}
               </button>
             </div>
             {onlineOrdering && (

@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import type { Session } from '@supabase/supabase-js'
 import { Link } from 'react-router-dom'
-import { Check, Clock3, LogOut, Printer, Volume2 } from 'lucide-react'
-import { isSupabaseConfigured, supabase, type Json } from '../lib/supabase'
+import { Check, Clock3, LogOut, MapPin, Printer, Settings, Volume2 } from 'lucide-react'
+import { isSupabaseConfigured, supabase, type DeliverySettingsRow, type Json } from '../lib/supabase'
+import { loadDeliverySettings, updateDeliverySettings, type DeliverySettingsInput } from '../services/delivery'
 import {
+  checkStaffAdmin,
   checkStaffAccess,
   loadStaffMenuItems,
   loadStaffOrders,
@@ -23,6 +25,7 @@ const orderActions: Record<string, Array<{ label: string; status: StaffOrderStat
   ],
   accepted: [{ label: 'Preparing', status: 'preparing' }],
   preparing: [{ label: 'Ready', status: 'ready' }],
+  out_for_delivery: [{ label: 'Completed', status: 'completed' }],
   ready: [{ label: 'Completed', status: 'completed' }],
 }
 
@@ -32,8 +35,26 @@ const statusLabels: Record<string, string> = {
   rejected: 'Rejected',
   preparing: 'Preparing',
   ready: 'Ready',
+  out_for_delivery: 'Out for delivery',
   completed: 'Completed',
 }
+
+const deliverySettingFields: Array<{
+  key: keyof DeliverySettingsInput
+  label: string
+  step: string
+  min: number
+  max?: number
+}> = [
+  { key: 'shop_latitude', label: 'Shop latitude', step: '0.0000001', min: -90, max: 90 },
+  { key: 'shop_longitude', label: 'Shop longitude', step: '0.0000001', min: -180, max: 180 },
+  { key: 'max_delivery_km', label: 'Delivery radius (km)', step: '0.1', min: 0.1, max: 50 },
+  { key: 'first_tier_max_km', label: 'First tier distance (km)', step: '0.1', min: 0.1 },
+  { key: 'first_tier_charge', label: 'First tier charge (₹)', step: '1', min: 0 },
+  { key: 'second_tier_charge', label: 'Second tier charge (₹)', step: '1', min: 0 },
+  { key: 'free_delivery_min_food_total', label: 'Free delivery from food total (₹)', step: '1', min: 1 },
+  { key: 'minimum_food_total', label: 'Minimum food total (₹)', step: '1', min: 1 },
+]
 
 function getErrorMessage(cause: unknown): string {
   return cause instanceof Error ? cause.message : 'Something went wrong. Please try again.'
@@ -72,7 +93,12 @@ function OrderCard({
   onPrint: (order: StaffOrder) => void
 }) {
   const lines = getOrderLines(order.items)
-  const actions = orderActions[order.status] ?? []
+  const actions = order.status === 'ready' && order.fulfillment === 'Delivery'
+    ? [{ label: 'Out for delivery', status: 'out_for_delivery' as const }]
+    : orderActions[order.status] ?? (order.status === 'ready' ? [{ label: 'Completed', status: 'completed' as const }] : [])
+  const mapUrl = order.customer_latitude === null || order.customer_longitude === null
+    ? null
+    : `https://www.google.com/maps?q=${order.customer_latitude},${order.customer_longitude}`
 
   return (
     <article className={`staff-order-card status-${order.status}`}>
@@ -83,7 +109,7 @@ function OrderCard({
           </span>
           <time dateTime={order.created_at}>{new Date(order.created_at).toLocaleString('en-IN')}</time>
         </div>
-        <strong>₹{order.subtotal}</strong>
+        <strong>₹{order.total}</strong>
       </header>
       <div className="staff-customer">
         <h3>{order.customer_name}</h3>
@@ -91,7 +117,15 @@ function OrderCard({
       </div>
       <p className="staff-fulfillment">{order.fulfillment}</p>
       {order.fulfillment === 'Delivery' && order.delivery_address && (
-        <p className="staff-delivery-address">{order.delivery_address}</p>
+        <div className="staff-delivery-details">
+          <strong className="staff-delivery-review">Review address and landmark before accepting</strong>
+          <p><strong>Address:</strong> {order.delivery_address}</p>
+          <p><strong>Landmark:</strong> {order.delivery_landmark || 'Missing'}</p>
+          {mapUrl && <a href={mapUrl} target="_blank" rel="noopener noreferrer"><MapPin size={14} /> Open customer location</a>}
+          <p><strong>Distance:</strong> {order.delivery_distance_km === null ? 'Not available' : `${order.delivery_distance_km.toFixed(2)} km`}</p>
+          <p><strong>Payment:</strong> {order.payment_method === 'upi_on_delivery' ? 'UPI on delivery' : 'Cash on delivery'}</p>
+          <p><strong>Food:</strong> ₹{order.subtotal} · <strong>Delivery:</strong> {order.delivery_charge === 0 ? 'Free' : `₹${order.delivery_charge}`} · <strong>Total:</strong> ₹{order.total}</p>
+        </div>
       )}
       <ul className="staff-order-lines">
         {lines.map((line, index) => (
@@ -125,6 +159,9 @@ function OrderCard({
 function KotReceipt({ order }: { order: StaffOrder }) {
   const lines = getOrderLines(order.items)
   const orderTime = new Date(order.created_at)
+  const mapUrl = order.customer_latitude === null || order.customer_longitude === null
+    ? null
+    : `https://www.google.com/maps?q=${order.customer_latitude},${order.customer_longitude}`
 
   return (
     <article className="kot-receipt">
@@ -153,8 +190,115 @@ function KotReceipt({ order }: { order: StaffOrder }) {
         <strong>NOTES</strong>
         <p>{order.notes.trim() || 'None'}</p>
       </section>
+      {order.fulfillment === 'Delivery' && (
+        <section className="kot-order-delivery">
+          <strong>DELIVERY</strong>
+          <p><b>Address:</b> {order.delivery_address}</p>
+          <p><b>Landmark:</b> {order.delivery_landmark || 'Missing'}</p>
+          <p><b>Distance:</b> {order.delivery_distance_km === null ? 'Not available' : `${order.delivery_distance_km.toFixed(2)} km`}</p>
+          <p><b>Payment:</b> {order.payment_method === 'upi_on_delivery' ? 'UPI on delivery' : 'Cash on delivery'}</p>
+          <p><b>Food:</b> ₹{order.subtotal}</p>
+          <p><b>Delivery:</b> {order.delivery_charge === 0 ? 'Free' : `₹${order.delivery_charge}`}</p>
+          <p><b>Total:</b> ₹{order.total}</p>
+          {mapUrl && <a href={mapUrl} target="_blank" rel="noopener noreferrer">Map: maps.google.com/?q={order.customer_latitude},{order.customer_longitude}</a>}
+        </section>
+      )}
       <footer>UrbanSpice.co · Order #{order.order_number}</footer>
     </article>
+  )
+}
+
+function DeliverySettingsPanel({
+  settings,
+  isAdmin,
+  onUpdated,
+}: {
+  settings: DeliverySettingsRow | null
+  isAdmin: boolean
+  onUpdated: (settings: DeliverySettingsRow) => void
+}) {
+  const [draft, setDraft] = useState<DeliverySettingsInput | null>(null)
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
+  const [savedMessage, setSavedMessage] = useState('')
+
+  useEffect(() => {
+    if (!settings) return
+    setDraft({
+      shop_latitude: settings.shop_latitude,
+      shop_longitude: settings.shop_longitude,
+      max_delivery_km: settings.max_delivery_km,
+      first_tier_max_km: settings.first_tier_max_km,
+      first_tier_charge: settings.first_tier_charge,
+      second_tier_charge: settings.second_tier_charge,
+      free_delivery_min_food_total: settings.free_delivery_min_food_total,
+      minimum_food_total: settings.minimum_food_total,
+    })
+  }, [settings])
+
+  async function handleSave(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!draft) return
+    setSaving(true)
+    setError('')
+    setSavedMessage('')
+    try {
+      const updated = await updateDeliverySettings(draft)
+      onUpdated(updated)
+      setSavedMessage('Delivery settings saved.')
+    } catch (cause) {
+      setError(getErrorMessage(cause))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <section className="staff-panel staff-delivery-settings">
+      <div className="staff-panel-heading">
+        <div>
+          <p className="staff-eyebrow">Delivery policy</p>
+          <h2>Delivery settings</h2>
+        </div>
+        <Settings size={21} aria-hidden="true" />
+      </div>
+      {!settings || !draft ? (
+        <p className="staff-loading" role="status">Loading delivery settings...</p>
+      ) : (
+        <>
+          <p className="staff-settings-summary">
+            {settings.max_delivery_km} km radius · ₹{settings.first_tier_charge} up to {settings.first_tier_max_km} km · ₹{settings.second_tier_charge} up to {settings.max_delivery_km} km · free from ₹{settings.free_delivery_min_food_total} food total · ₹{settings.minimum_food_total} minimum.
+          </p>
+          {isAdmin ? (
+            <form className="staff-settings-form" onSubmit={event => { void handleSave(event) }}>
+              {deliverySettingFields.map(field => (
+                <label key={field.key}>
+                  {field.label}
+                  <input
+                    type="number"
+                    step={field.step}
+                    min={field.min}
+                    max={field.max}
+                    value={draft[field.key]}
+                    onChange={event => setDraft(current => current
+                      ? { ...current, [field.key]: event.target.valueAsNumber }
+                      : current)}
+                    required
+                  />
+                </label>
+              ))}
+              {error && <p className="staff-error" role="alert">{error}</p>}
+              {savedMessage && <p className="staff-settings-saved" role="status">{savedMessage}</p>}
+              <button type="submit" className="staff-action-save-settings" disabled={saving}>
+                {saving ? 'Saving…' : 'Save delivery settings'}
+              </button>
+            </form>
+          ) : (
+            <p className="staff-settings-readonly">Only designated staff admins can edit these values.</p>
+          )}
+        </>
+      )}
+    </section>
   )
 }
 
@@ -192,11 +336,13 @@ function MenuAvailabilityRow({
 export default function StaffPage() {
   const [session, setSession] = useState<Session | null | undefined>(undefined)
   const [access, setAccess] = useState<'checking' | 'approved' | 'denied' | 'error'>('checking')
+  const [isAdmin, setIsAdmin] = useState(false)
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [authError, setAuthError] = useState('')
   const [loginPending, setLoginPending] = useState(false)
   const [orders, setOrders] = useState<StaffOrder[]>([])
+  const [deliverySettings, setDeliverySettings] = useState<DeliverySettingsRow | null>(null)
   const [kotPreviewOrder, setKotPreviewOrder] = useState<StaffOrder | null>(null)
   const [menuItems, setMenuItems] = useState<StaffMenuItem[]>([])
   const [dashboardError, setDashboardError] = useState('')
@@ -246,6 +392,8 @@ export default function StaffPage() {
       if (!session) {
         setOrders([])
         setMenuItems([])
+        setDeliverySettings(null)
+        setIsAdmin(false)
       }
       return
     }
@@ -253,9 +401,11 @@ export default function StaffPage() {
     let active = true
     setAccess('checking')
     setAuthError('')
-    void checkStaffAccess()
-      .then(approved => {
-        if (active) setAccess(approved ? 'approved' : 'denied')
+    void Promise.all([checkStaffAccess(), checkStaffAdmin()])
+      .then(([approved, admin]) => {
+        if (!active) return
+        setIsAdmin(approved && admin)
+        setAccess(approved ? 'approved' : 'denied')
       })
       .catch(cause => {
         if (!active) return
@@ -286,11 +436,12 @@ export default function StaffPage() {
         })
     }
 
-    void Promise.all([loadStaffOrders(), loadStaffMenuItems()])
-      .then(([loadedOrders, loadedMenu]) => {
+    void Promise.all([loadStaffOrders(), loadStaffMenuItems(), loadDeliverySettings()])
+      .then(([loadedOrders, loadedMenu, loadedDeliverySettings]) => {
         if (!active) return
         setOrders(current => mergeOrders(current, loadedOrders))
         setMenuItems(loadedMenu)
+        setDeliverySettings(loadedDeliverySettings)
       })
       .catch(cause => {
         if (active) setDashboardError(getErrorMessage(cause))
@@ -362,6 +513,7 @@ export default function StaffPage() {
     try {
       await signOutStaff()
       setSession(null)
+      setIsAdmin(false)
       soundEnabledRef.current = false
       setSoundEnabled(false)
       if (audioContext.current) {
@@ -391,10 +543,18 @@ export default function StaffPage() {
   }
 
   async function handleOrderStatus(order: StaffOrder, status: StaffOrderStatus) {
+    const addressReviewed = order.fulfillment === 'Delivery' && order.status === 'new' && status === 'accepted'
+    if (
+      addressReviewed &&
+      !window.confirm(`Confirm you reviewed the delivery address and landmark before accepting?\n\n${order.delivery_address}\nLandmark: ${order.delivery_landmark || 'Missing'}`)
+    ) {
+      return
+    }
+
     setUpdatingOrderId(order.id)
     setDashboardError('')
     try {
-      const confirmedStatus = await updateStaffOrderStatus(order.id, status)
+      const confirmedStatus = await updateStaffOrderStatus(order.id, status, addressReviewed)
       setOrders(current => current.map(existing =>
         existing.id === order.id ? { ...existing, status: confirmedStatus } : existing
       ))
@@ -555,6 +715,11 @@ export default function StaffPage() {
               </div>
             )}
           </section>
+          <DeliverySettingsPanel
+            settings={deliverySettings}
+            isAdmin={isAdmin}
+            onUpdated={setDeliverySettings}
+          />
         </div>
         <p className="staff-dashboard-footnote">Only approved staff accounts can access this dashboard. Keep this page open to hear new-order alerts.</p>
       </div>

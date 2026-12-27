@@ -6,6 +6,12 @@ export type OrderInput = {
   customerName: string
   customerPhone: string
   notes: string
+  fulfillment: 'Takeaway' | 'Delivery'
+  deliveryAddress: string | null
+  deliveryLandmark: string | null
+  customerLatitude: number | null
+  customerLongitude: number | null
+  paymentMethod: 'cash_on_delivery' | 'upi_on_delivery' | null
   expectedSubtotal: number
   items: Array<Pick<MenuItem, 'id'> & { quantity: number }>
 }
@@ -14,6 +20,9 @@ export type OrderConfirmation = {
   orderId: string
   orderNumber: number
   subtotal: number
+  deliveryCharge: number
+  total: number
+  distanceKm: number | null
 }
 
 export async function loadMenuItems(): Promise<MenuItem[]> {
@@ -51,11 +60,15 @@ export async function createOrder(input: OrderInput): Promise<OrderConfirmation>
     p_request_id: input.requestId,
     p_customer_name: input.customerName,
     p_customer_phone: input.customerPhone,
-    p_notes: input.notes,
-    p_fulfillment: 'Takeaway',
-    p_delivery_address: null,
+    p_fulfillment: input.fulfillment,
+    p_delivery_address: input.deliveryAddress,
     p_expected_subtotal: input.expectedSubtotal,
     p_items: items,
+    p_notes: input.notes,
+    p_delivery_landmark: input.deliveryLandmark,
+    p_customer_latitude: input.customerLatitude,
+    p_customer_longitude: input.customerLongitude,
+    p_payment_method: input.paymentMethod,
   })
 
   if (error) throw new Error(error.message)
@@ -66,10 +79,20 @@ export async function createOrder(input: OrderInput): Promise<OrderConfirmation>
     Array.isArray(data) ||
     typeof data.order_id !== 'string' ||
     typeof data.order_number !== 'number' ||
-    typeof data.subtotal !== 'number'
+    typeof data.subtotal !== 'number' ||
+    typeof data.delivery_charge !== 'number' ||
+    typeof data.total !== 'number' ||
+    (data.distance_km !== null && typeof data.distance_km !== 'number')
   ) {
     throw new Error('The order was submitted, but the confirmation response was invalid. Please contact the restaurant before retrying.')
   }
 
-  return { orderId: data.order_id, orderNumber: data.order_number, subtotal: data.subtotal }
+  return {
+    orderId: data.order_id,
+    orderNumber: data.order_number,
+    subtotal: data.subtotal,
+    deliveryCharge: data.delivery_charge,
+    total: data.total,
+    distanceKm: data.distance_km,
+  }
 }

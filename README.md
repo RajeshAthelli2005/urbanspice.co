@@ -46,7 +46,7 @@ Submitted orders can be reviewed in Supabase **Table Editor > public.orders**. T
 
 In Supabase **SQL Editor**, create a new query, copy the complete [`supabase/phase2_pickup_orders.sql`](./supabase/phase2_pickup_orders.sql) file into it, and run it. This safely replaces the order function and adds a phone/time lookup index; it does not drop tables, alter menu data, or rewrite existing orders.
 
-The online checkout accepts pickup orders only and requires a name plus exactly 10 digits. Delivery remains available through WhatsApp. The database checks that every requested menu item is available, calculates its price and subtotal from `public.menu_items`, and stores that snapshot. It also allows at most one new order per phone number every 60 seconds. Retries using the same request ID return the already-created order rather than creating another one. These protections use the existing public RPC and RLS setup; do not put a `service_role` key in the website.
+Before applying Phase 5, the online checkout accepts pickup orders only and requires a name plus exactly 10 digits; delivery requests go through WhatsApp. The database checks that every requested menu item is available, calculates its price and subtotal from `public.menu_items`, and stores that snapshot. It also allows at most one new order per phone number every 60 seconds. Retries using the same request ID return the already-created order rather than creating another one. These protections use the existing public RPC and RLS setup; do not put a `service_role` key in the website. After Phase 5 is applied, online delivery is also available; see that section below.
 
 ### Testing Phase 2
 
@@ -54,7 +54,7 @@ The online checkout accepts pickup orders only and requires a name plus exactly 
 2. Try **Place pickup order online** with a name and a phone value that is not exactly 10 digits. The order should be rejected without creating a row.
 3. Use a valid 10-digit phone number and submit one pickup order. This creates a real row in `public.orders`; confirm its item snapshot and subtotal there.
 4. Before 60 seconds pass, make a separate order with the same phone number. The database should reject it with a wait message and create no second row. A retry of the original request itself is idempotent.
-5. Select **Delivery** and confirm the online button is disabled while WhatsApp remains available. WhatsApp checkout does not create an `orders` row.
+5. Before Phase 5 is applied, select **Delivery** and confirm the online button is disabled while WhatsApp remains available. WhatsApp checkout does not create an `orders` row. After Phase 5, follow its delivery test steps instead.
 
 ### Testing the menu and cart
 
@@ -128,6 +128,43 @@ The cart's optional **Notes for the kitchen** field is saved with online pickup 
 3. In Supabase **Table Editor > public.orders**, verify the new row has an `order_number`, the note in `notes`, and the expected item/quantity snapshot.
 4. In the staff dashboard, verify the order card shows the kitchen note. Choose **Print KOT** and confirm the preview shows the order number, local time, customer name, item names and quantities, and note. Choose **Print KOT** again and verify the browser print preview uses an 80 mm page.
 5. Submit an order without notes to verify the order still succeeds and the printed ticket shows `None` under notes. Use WhatsApp ordering to verify a supplied note appears in the prefilled message; WhatsApp remains separate and does not create a database order.
+
+### Phase 5: online delivery
+
+Apply this only after the Phase 2, Phase 3, and Phase 4 migrations have succeeded. In Supabase **SQL Editor**, open a new query, paste the complete [`supabase/phase5_online_delivery.sql`](./supabase/phase5_online_delivery.sql) file, and run it. It adds delivery details and server-calculated totals, the delivery policy, a delivery-admin flag, address-review enforcement, and the `Out for delivery` status. It does not change menu items or prices. The initial settings use the shop coordinates supplied by the owner (17.5029023, 78.4689103), a 3 km radius, ₹20 through 1.5 km, ₹35 above 1.5 km, free delivery from ₹399, and a ₹149 minimum.
+
+After the SQL succeeds, deploy the updated frontend. An approved staff member is not automatically an admin. To give a trusted staff account permission to edit delivery settings, first approve it using the Phase 3 instructions, then run this query with that account's Auth UID:
+
+```sql
+update public.staff_members
+set is_admin = true
+where user_id = 'PASTE-STAFF-USER-UID-HERE'::uuid;
+```
+
+Verify the intended account is the only one promoted:
+
+```sql
+select user_id, is_admin
+from public.staff_members
+where is_admin;
+```
+
+Only staff admins can edit the shop coordinates, distance bands, charges, free-delivery threshold, and minimum from the staff dashboard. All pricing and distance eligibility are checked again by the database when an order is submitted. The browser location is compared with the shop coordinates using straight-line GPS distance; it is not a road-route estimate. Delivery orders start as **New** and staff must explicitly confirm that the address and landmark were reviewed before accepting. Staff can then move the order through **Preparing → Ready → Out for delivery → Completed**, or reject a new order.
+
+Online delivery requires the customer's name, 10-digit phone, full address, landmark, browser location permission, and cash or UPI on delivery. If location cannot be shared, use **Continue on WhatsApp instead**; WhatsApp orders are requests for staff confirmation, not saved online orders, and their delivery availability/charge must be confirmed by staff. The staff order card and printed KOT show the address, landmark, map link, GPS distance, payment preference, delivery charge, and total.
+
+#### Test Phase 5
+
+1. Use a non-production Supabase project for test orders if possible. Otherwise, coordinate with staff first: each successful test creates a real order and can trigger the live notification. Use an available item already in the menu; no payment is collected.
+2. Run the migration and verify it completes before deploying the new site. Promote a test staff account as an admin using the SQL above, then sign in at `/staff`. Confirm delivery settings are visible to staff and editable only for that admin.
+3. On an HTTPS test page, use browser developer tools' location override (or a device's actual GPS) with these approximate positions relative to the configured shop:
+   - `17.5119023, 78.4689103` (about 1 km): charge should be ₹20, unless the food subtotal is at least ₹399, when delivery is free.
+   - `17.5209023, 78.4689103` (about 2 km): charge should be ₹35, unless the food subtotal is at least ₹399, when delivery is free.
+   - `17.5309023, 78.4689103` (about 3.1 km): online order should be rejected as outside the delivery area.
+4. Try a food subtotal below ₹149 and confirm online delivery is blocked. For a valid order, enter a name, 10-digit phone, full address, landmark, choose cash or UPI on delivery, share the overridden location, and submit. Verify the confirmation's distance, delivery charge, and total.
+5. Deny location permission and confirm online delivery is unavailable while WhatsApp remains available. WhatsApp should include the entered contact/address/landmark and say staff must confirm delivery details.
+6. In `/staff`, confirm the new delivery order shows the address, landmark, map link, distance, payment choice, charge, and total. Accepting must prompt staff to confirm address review; then test **Preparing → Ready → Out for delivery → Completed**. Print its KOT and verify delivery details are present.
+7. Try a second distinct order with the same phone within 60 seconds and confirm the database rate limit rejects it. Wait at least 60 seconds or use a different test phone for further successful submissions.
 
 ## WhatsApp and business configuration
 
